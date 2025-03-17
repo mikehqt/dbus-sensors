@@ -243,7 +243,9 @@ static constexpr std::array<PSUProperty, 22> labelMatch{{
 }};
 
 const static EventPathList eventMatch{{"PredictiveFailure", {"power1_alarm"}},
+#ifndef DISABLE_IN2_ALARM_EVENT
                                       {"Failure", {"in2_alarm"}},
+#endif
                                       {"ACLost", {"in1_beep"}},
                                       {"ConfigureError", {"in1_fault"}}};
 const static EventPathList limitEventMatch{
