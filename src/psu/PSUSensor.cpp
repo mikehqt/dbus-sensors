@@ -37,6 +37,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -54,10 +55,12 @@ PSUSensor::PSUSensor(
     const std::string& sensorConfiguration, const PowerState& powerState,
     const std::string_view sensorUnits, double factor, double max,
     double min, double offset, const std::string& label, size_t tSize,
-    double pollRate, const std::shared_ptr<I2CDevice>& i2cDevice) :
+    double pollRate, const std::shared_ptr<I2CDevice>& i2cDevice,
+    std::optional<BridgeGpio>&& bridgeGpio) :
     Sensor(escapeName(sensorName), std::move(thresholdsIn), sensorConfiguration,
            objectType, false, false, max, min, conn, powerState),
-    i2cDevice(i2cDevice), objServer(objectServer),
+    i2cDevice(i2cDevice), bridgeGpio(std::move(bridgeGpio)),
+    objServer(objectServer),
     inputDev(io, path, boost::asio::random_access_file::read_only),
     waitTimer(io), path(path), sensorFactor(factor), sensorOffset(offset),
     thresholdTimer(io)
@@ -170,9 +173,34 @@ void PSUSensor::setupRead()
     }
 
     std::weak_ptr<PSUSensor> weak = weak_from_this();
-    inputDev.async_read_some_at(
-        0, boost::asio::buffer(buffer),
-        std::bind_front(&PSUSensor::handleResponseStatic, weak_from_this()));
+
+    if (bridgeGpio.has_value())
+    {
+        bridgeGpio->set(1);
+
+        waitTimer.expires_after(
+            std::chrono::milliseconds(bridgeGpio->setupTimeMs));
+        waitTimer.async_wait(
+            [weak](const boost::system::error_code& ec) {
+                std::shared_ptr<PSUSensor> self = weak.lock();
+                if (!self || ec == boost::asio::error::operation_aborted)
+                {
+                    return;
+                }
+
+                self->inputDev.async_read_some_at(
+                    0, boost::asio::buffer(self->buffer),
+                    std::bind_front(&PSUSensor::handleResponseStatic,
+                                    self->weak_from_this()));
+            });
+    }
+    else
+    {
+        inputDev.async_read_some_at(
+            0, boost::asio::buffer(buffer),
+            std::bind_front(&PSUSensor::handleResponseStatic,
+                            weak_from_this()));
+    }
 }
 
 void PSUSensor::restartRead()
@@ -232,6 +260,11 @@ void PSUSensor::handleResponse(const boost::system::error_code& err,
     else
     {
         updateValue((rawValue / sensorFactor) + sensorOffset);
+    }
+
+    if (bridgeGpio)
+    {
+        (*bridgeGpio).set(0);
     }
 
     restartRead();

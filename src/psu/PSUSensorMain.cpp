@@ -31,6 +31,7 @@
 #include <boost/asio/steady_timer.hpp>
 #include <boost/container/flat_map.hpp>
 #include <boost/container/flat_set.hpp>
+#include <gpiod.hpp>
 #include <phosphor-logging/lg2.hpp>
 #include <sdbusplus/asio/connection.hpp>
 #include <sdbusplus/asio/object_server.hpp>
@@ -54,6 +55,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <regex>
 #include <stdexcept>
@@ -64,6 +66,7 @@
 #include <vector>
 
 static std::regex devRegex(R"((\/i[23]c\-\d+\/\d+-[a-fA-F0-9]{4,4})(\/|$))");
+static constexpr float gpioBridgeSetupTimeDefault = 1;
 
 static constexpr auto sensorTypes = std::to_array<
     std::pair<std::string_view, I2CDeviceType>>({
@@ -382,6 +385,61 @@ static void checkPWMSensor(
 
     pwmSensors[psuName + labelHead] = std::make_unique<PwmSensor>(
         name, pwmPathStr, dbusConnection, objectServer, objPath, "PSU");
+}
+
+std::optional<BridgeGpio> parseBridgeGpioFromConfig(
+    const SensorData& sensorData, const std::string* label)
+{
+    for (const auto& [key, cfgMap] : sensorData)
+    {
+        if (key.find("BridgeGpio") == std::string::npos)
+        {
+            continue;
+        }
+
+        auto findName = cfgMap.find("Name");
+        if (findName == cfgMap.end())
+        {
+            continue;
+        }
+
+        std::string gpioName =
+            std::visit(VariantToStringVisitor(), findName->second);
+
+        int polarity = gpiod::line::ACTIVE_HIGH;
+        auto findPolarity = cfgMap.find("Polarity");
+        if (findPolarity != cfgMap.end())
+        {
+            if (std::string("Low") ==
+                std::visit(VariantToStringVisitor(), findPolarity->second))
+            {
+                polarity = gpiod::line::ACTIVE_LOW;
+            }
+        }
+
+        float setupTime = gpioBridgeSetupTimeDefault;
+        auto findSetupTime = cfgMap.find("SetupTime");
+        if (findSetupTime != cfgMap.end())
+        {
+            setupTime =
+                std::visit(VariantToFloatVisitor(), findSetupTime->second);
+        }
+
+        std::string labelVal;
+        auto findLabel = cfgMap.find("Label");
+        if (findLabel != cfgMap.end())
+        {
+            labelVal = std::visit(VariantToStringVisitor(), findLabel->second);
+        }
+
+        if (label != nullptr && *label != labelVal)
+        {
+            continue;
+        }
+
+        return BridgeGpio(gpioName, polarity, setupTime);
+    }
+    return std::nullopt;
 }
 
 static void createSensorsCallback(
@@ -815,7 +873,6 @@ static void createSensorsCallback(
                     "LABEL", labelHead);
                 continue;
             }
-
             // Protect the hardcoded labelMatch list from changes,
             // by making a copy and modifying that instead.
             // Avoid bleedthrough of one device's customizations to
@@ -1144,12 +1201,15 @@ static void createSensorsCallback(
             }
             else
             {
+                auto bridgeGpio =
+                    parseBridgeGpioFromConfig(*sensorData, &labelHead);
+
                 sensors[sensorName] = std::make_shared<PSUSensor>(
                     sensorPathStr, sensorType, objectServer, dbusConnection, io,
                     sensorName, std::move(sensorThresholds), *interfacePath,
                     readState, sensorUnits, factor, maxReading, minReading,
                     sensorOffset, labelHead, thresholdConfSize, pollRate,
-                    i2cDev);
+                    i2cDev, std::move(bridgeGpio));
                 sensors[sensorName]->setupRead();
                 ++numCreated;
                 lg2::debug("Created '{NUM}' sensors so far", "NUM", numCreated);
