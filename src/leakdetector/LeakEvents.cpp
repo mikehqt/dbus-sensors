@@ -22,6 +22,8 @@ auto Events::generateLeakEvent(sdbusplus::object_path detectorPath,
 {
     auto eventName = std::make_tuple(detectorPath.str, level);
 
+    co_await sdbusplus::async::sleep_for(ctx, std::chrono::milliseconds(500));
+
     // NOLINTNEXTLINE(clang-analyzer-core.uninitialized.Branch)
     if (state == DetectorStateIntf::DetectorState::Normal)
     {
