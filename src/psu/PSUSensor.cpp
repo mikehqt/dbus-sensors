@@ -162,9 +162,14 @@ void PSUSensor::handleResponseStatic(const std::weak_ptr<PSUSensor>& weak,
     self->handleResponse(ec, bytesRead);
 }
 
+void PSUSensor::setSkipRead(bool skip)
+{
+    skipReading = skip;
+}
+
 void PSUSensor::setupRead()
 {
-    if (!readingStateGood())
+    if (!readingStateGood() || skipReading)
     {
         markAvailable(false);
         updateValue(std::numeric_limits<double>::quiet_NaN());
