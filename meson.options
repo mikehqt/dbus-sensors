@@ -113,3 +113,9 @@ option(
     value: 'false',
     description: 'Disable in2_alarm event.',
 )
+option(
+    'valve-monitor',
+    type: 'feature',
+    value: 'enabled',
+    description: 'Enable valve monitor.',
+)
