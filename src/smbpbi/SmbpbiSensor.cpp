@@ -33,6 +33,15 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <unordered_set>
+
+static const std::unordered_set<std::string> targetSensors = {
+    "HGX_HMC_TEMP_C",
+    "HGX_GPU0_THERMAL_MARGIN_TEMP_C",
+    "HGX_GPU1_THERMAL_MARGIN_TEMP_C",
+    "HGX_GPU2_THERMAL_MARGIN_TEMP_C",
+    "HGX_GPU3_THERMAL_MARGIN_TEMP_C"
+};
 
 extern "C"
 {
@@ -380,7 +389,32 @@ void SmbpbiSensor::waitReadCallback(const boost::system::error_code& ec)
     }
     else
     {
-        lg2::debug("Value update to {TEMP}", "TEMP", temp);
+        if (temp <= 0)
+        {
+            bool isTargetSensor = targetSensors.contains(name);
+
+            if (isTargetSensor)
+            {
+                lg2::debug("TEMP <= 0, triggering debug-script");
+                std::string target = "debug-script@" + name + ".service"; // Add instance name if required, e.g. debug-script@1.service
+
+                // Use the standard ASIO D-Bus call to systemd
+                dbusConnection->async_method_call(
+                    [](boost::system::error_code ec) {
+                        if (ec)
+                        {
+                            lg2::error("Failed to start systemd unit: {MSG}", "MSG", ec.message());
+                        }
+                    },
+                    "org.freedesktop.systemd1",
+                    "/org/freedesktop/systemd1",
+                    "org.freedesktop.systemd1.Manager",
+                    "StartUnit",
+                    target,
+                    "replace"); // "replace" is the standard systemd job mode
+            }
+        }
+        lg2::debug("{NAME} value update to {TEMP}", "NAME", name, "TEMP", temp);
         updateValue(temp);
     }
     read();
